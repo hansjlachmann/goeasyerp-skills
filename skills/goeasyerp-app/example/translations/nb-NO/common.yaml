@@ -3,9 +3,11 @@ common:
   actions:
     add_loyalty_points: "Legg til lojalitetspoeng"
     update_loyalty_tiers: "Oppdater lojalitetsnivåer"
+    next_loyalty_tiers: "Neste lojalitetsnivåer"
   sections:
     loyalty: "Lojalitet"
   menu:
+    loyalty_list: "Lojalitetsliste"
     loyalty_tiers: "Lojalitetsnivåer"
     update_loyalty_tiers: "Oppdater lojalitetsnivåer"
     start_loyalty_year: "Start nytt lojalitetsår"

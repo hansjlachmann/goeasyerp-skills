@@ -12,7 +12,10 @@ func Register() {
 		functions.For(addPoints), functions.WithDialog())
 	reports.Register(updateTiersID, "lx-update-loyalty-tiers",
 		func() reports.Report { return &updateTiers{} })
+	reports.Register(loyaltyListID, "lx-loyalty-list",
+		func() reports.Report { return &loyaltyList{} })
 	codeunits.RegisterRoutine(codeunits.Routine{ID: newYearID, Name: "Start Loyalty Year", Run: startLoyaltyYear})
+	registerPageTriggers()
 }
 ```
 
@@ -25,6 +28,7 @@ func Register() {
 | React to or check a whole record | `OnInsert`, `OnModify`, `OnDelete`, `OnRename` |
 | Act when a sales or purchase document is posted | `salesposting` / `purchposting` `OnBeforePost`, `OnAfterPost` |
 | A button on a page that works on its record | a page function |
+| A calculated column, a field read-only for some records, values of a new record on one page, filters when a page opens | a page trigger |
 | A batch job over a table's records, with filters and options, also scheduled | a processing-only report |
 | Any other job of its own, also scheduled | a routine |
 
@@ -153,6 +157,43 @@ func addPoints(cust *gtables.Customer) (fcodeunits.Result, error) {
   page's data changed. Return an error to refuse.
 - Ask before you change anything, never in the middle of the changes.
 
+## Page triggers
+
+For what a page shows: the package is `backend/business-logic/pages`, the page one of the base's
+or the app's own.
+
+```go example/pagetriggers.go
+func registerPageTriggers() {
+	pages.OnAfterGetRecord(customerCardID, showLoyalty)
+	pages.OnNewRecord(tiersPageID, newTier)
+	pages.OnOpenPage(tiersPageID, openTiers)
+}
+```
+
+```go example/pagetriggers.go
+func showLoyalty(rec *gtables.Customer, page *pages.Control) {
+	if rec.Blocked {
+		page.SetEditable("lx_tier_code", false)
+	}
+	tier := gtables.NewLXLoyaltyTier(rec)
+```
+
+- `OnAfterGetRecord` runs for each record shown, on a list **for every row**: read as little as
+  possible, and prefer a FlowField for a total. It never writes to the database.
+- `page.SetValue` fills a calculated field: a page field with `calculated: true` and `type:`
+  (definitions.md). A field of the table is not filled this way.
+- `page.SetEditable` and `page.SetVisible` switch a field for the record. They are no rule: an
+  outside program can still change the field. Put the rule into a table trigger too.
+- `OnNewRecord(rec, xRec, belowXRec)` gives a new record values on that page only. Values it
+  should have wherever it is made belong in `OnInsert` or the field's `default:`. In an empty
+  list `xRec` is a blank record: check its key.
+- `OnOpenPage` reads the page's parameters (an action's `run_page_params`) and sets filters the
+  user cannot remove. They hide nothing from a user who may read the table. An error stops the
+  page from opening.
+- The base's triggers run first. An app cannot make editable or visible what the base locked or
+  hid, nor replace its values, filters or parameters: that is an error on the page.
+- Register the same function for the card and the list when both show the field.
+
 ## Batch jobs: a processing-only report
 
 A report loops over the records of its data items, has a request page with options and filters,
@@ -187,6 +228,70 @@ scheduled run has nobody to ask: use `system.GuiAllowed()` before a question.
 An app cannot schedule its own job. For "every night", tell the user (and write in the README)
 what to set up in each company, on the Job Queue page: Object Type to Run = Report (a routine:
 Codeunit), Object ID to Run = its number, the recurrence, and Status = Ready.
+
+## Printed reports
+
+A report prints when it has a layout: the file `custom/reports/<no>-<name>.yaml`, with the
+report's number in its name and as its `id`. Its request page then offers preview, print and PDF;
+the Job Queue keeps the PDF with the job's log and can e-mail it. The Go part is a report as
+above:
+
+```go example/loyaltylist.go
+		DataItems: []*reports.DataItem{{
+			Name:                "Customer", // the layout's data item
+			Table:               gtables.CustomerTableName,
+			Key:                 []string{"lx_tier_code", "no"}, // the groups' field first
+			GroupFields:         []string{"lx_tier_code"},
+			RequestFilterFields: []string{"no", "lx_tier_code"},
+			OnPreDataItem:       reports.Trigger(r.onPreCustomer),
+			OnAfterGetRecord:    reports.Trigger(r.onAfterGetCustomer),
+		}},
+```
+
+```go example/loyaltylist.go
+func (r *loyaltyList) onAfterGetCustomer(cust *gtables.Customer, run *reports.Run) error {
+	cust.CalcFields("balance_lcy") // a FlowField is calculated before it is printed
+```
+
+The layout says, per data item, which sections print and what is in them:
+
+```yaml example/custom/reports/50201-loyalty-list.yaml
+        - type: group_header
+          group: lx_tier_code
+          height: 7
+          elements:
+            - {value: tier_name, x: 0, y: 1.5, width: 106, bold: true}
+        - type: body
+          height: 4.5
+          elements:
+            - {field: "no", x: 0, y: 0, width: 25}
+            - {field: name, x: 26, y: 0, width: 80}
+            - {field: lx_points, x: 107, y: 0, width: 35, align: right}
+            - {field: balance_lcy, x: 143, y: 0, width: 37, align: right, decimal_places: "2:2"}
+```
+
+- **Sections**: `header` (with `print_on_every_page`), `group_header`, `body`, `group_footer`,
+  `footer`, and `trans_header`/`trans_footer` for totals carried over a page.
+- **An element prints one of** `text` (a text key), `caption` or `field` (a field of the data item,
+  or `<DataItem>.<field>` of one around it), `value` (set with `run.SetValue`), `total` (the sum of
+  a field, in a group footer the group's), `total_value` (the sum of a value), `lines`, `image`,
+  `page_no`, `line` or `box`.
+- **Millimetres**, from the section's top left corner inside the margins. Let the columns of a
+  line not overlap, and give amounts 25 or more at size 9. Numbers and dates print in the user's format by
+  themselves: never format them in Go.
+- `print_if` and `print_unless` name a value: a section or element prints when it is set.
+- `run.SetHead()` sets `company_name`, `today` and `user_id`; `run.SetFilterText(rec)` sets
+  `filter_text`.
+- **Texts** are in `reports.yaml` under the report's number. `PAGE`, `TOTAL`, `AMOUNT`,
+  `QUANTITY` and others are shared by all reports (`reports.shared.texts` in the base's
+  translations) and need no text of the app. Prefer `caption` for a column with a field.
+- **Groups** need the group's field first in `Key`, and in `GroupFields`.
+- For lines inside a document, nest a data item (`DataItems`) and link it with
+  `Link: map[string]string{"document_no": "no"}` (the line's field → the header's).
+- `run.Context()` is the record of the page it runs from, when `ContextTable` names its table.
+
+Look at a similar report of the base: `backend/definitions/reports/` and
+`backend/business-logic/reports/`.
 
 ## Routines
 
@@ -260,8 +365,8 @@ Never work around the audit. When the task needs one of these, stop and tell the
 
 **Not possible for an app**, although the base does it. Say so instead of trying:
 
-- **Page triggers** (`OnAfterGetRecord`, `OnNewRecord`, `OnOpenPage`): their package is not open
-  to apps. Use a stored field, a FlowField or a table trigger.
-- **Printed reports**: an app's layout files are not merged. Only processing-only reports work.
+- **Temporary pages and matrix pages** (pages whose rows or columns the code makes).
+- **Changing the paper of a base report** (the invoice, the order confirmation): its layout cannot be
+  replaced or extended. An app can print a report of its own.
 - **Calling outside services or reading files on the server.** An outside program uses the
   base's API instead (`docs/api.md` in the base).
