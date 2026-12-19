@@ -354,17 +354,48 @@ the message, so write the text to follow it ("must not be …"). Any other refus
   `events`, `codeunits`, `errors`, `i18n`, `format`, `dateformula`, `flowfilter`. From the
   standard library computation only: no `os`, `net`, `net/http`, `database/sql`, `reflect`,
   `log`, `unsafe`.
+- **Names outside the app API.** Of the base an app may use only the names its app API lists
+  (`backend/foundation/appaudit/api.go` in the base); the build refuses the rest with
+  `REFUSED [api]` and the name. Open: the records (`New…`, `Get…` of setups, `Register…Logic`,
+  the fields and the classic record functions), `types`, `system`, `format`, `errors`, translated
+  texts (`i18n.GetInstance().Message`), the run's user, language, dates and dialog
+  (`codeunits.CurrentUserID`, `Message`, `Confirm`, `RequestInput` …), registering functions,
+  routines, reports and page triggers, subscribing to the posting events, and posting through
+  `genjnl`, `salesposting`, `purchposting` and `itemjnl`. Not open: the session, context or
+  dialog themselves (`CurrentAccess`, `GetCurrentContext`), `TableFields`, `functions.Lookup`,
+  `reports.Layouts`, publishing an event, other companies. When a task needs a name that is not
+  open, stop and tell the user: the base adds names on request.
 - **Calls** such as `GetDB`, `Exec`, `Query`, `Begin`, `ChangeCompany`, `InitTemporary`,
   `Consistent`, `SetCurrentContext`. The name alone is refused, so do not name your own functions
-  like that either. Nor may a type of the app have a method `GetCompany`, `GetDB` or `GetDBType`.
-- **Assigning to another package's variables.**
-- **Other modules** in `go.mod`, `replace`, build constraints, `//go:generate`, dot imports
+  like that either.
+- **Record sources of the app's own:** a type of the app with a method `GetCompany`, `GetDB` or
+  `GetDBType`, also through an embedded field (`struct{ *codeunits.RoutineRun }`) or an interface
+  naming one. Open records from what the code was given: `run`, `rec`, the event's record.
+- **`go` statements.**
+- **Registering outside `Register`** (in an `init` function, or later in a trigger), replacing a
+  report, routine or function the base or another app registered, or a routine or report number
+  outside the app's own series: the server does not start.
+- **The security and system tables:** `gtables.User`, `UserMember`, `UserRole`, `Permission`,
+  `Company`, `APIToken`, `InstalledApp`, `JobQueue`, `SMTPSetup`, the AI tables, the change log and
+  security events, and their `New…`, `Get…` and `Register…Logic`. The user's ID is
+  `system.UserId()`; `UserSetup` and `CompanyInformation` are open. `gtables.Language` is read
+  only (no `Insert`, `Modify`, `Delete`, `Rename`).
+- **Changing another package's variables**, in any form (`pkg.X = …`, `pkg.X[k] = …`,
+  `&pkg.X`, `*p = …` through a pointer to the base's type).
+- **Other modules** in `go.mod`, imports of a module it does not require, a module path that is
+  the base's or a library's, a `vendor` folder, `replace`, build constraints, `//go:generate`, dot imports
   (`import . "…"`).
 
 Never work around the audit. When the task needs one of these, stop and tell the user.
 
 **Not possible for an app**, although the base does it. Say so instead of trying:
 
+- **Writing ledger entries or registers itself** (the tables marked `posted: true`: G/L,
+  customer, vendor, item entries …). The server refuses an app's `Insert`, `Delete`, `Rename`
+  and changes of their fields (except those users may change: On Hold, Due Date, Applies-to ID).
+  Post through the base's posting instead (`genjnl.NewGenJnlPostLine(run)`, the sales or item
+  journal posting), and inside `run.Transaction(…)` (a report: `Transaction: true`): the G/L
+  posting refuses to run outside a transaction. A test may write entries to set up its data.
 - **Temporary pages and matrix pages** (pages whose rows or columns the code makes).
 - **Changing the paper of a base report** (the invoice, the order confirmation): its layout cannot be
   replaced or extended. An app can print a report of its own.
